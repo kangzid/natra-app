@@ -233,24 +233,33 @@
         async function requestAppPermissions() {
       if (window.Capacitor && window.Capacitor.isNativePlatform()) {
         try {
-          // 1. Request Geolocation permissions
+          // 1. Request Geolocation permissions (Foreground & GPS)
           const Geolocation = window.Capacitor.Plugins.Geolocation;
           if (Geolocation) {
-            const geoStatus = await Geolocation.checkPermissions();
-            if (geoStatus.location !== 'granted') {
-              await Geolocation.requestPermissions();
+            try {
+              const geoStatus = await Geolocation.checkPermissions();
+              if (geoStatus.location !== 'granted') {
+                await Geolocation.requestPermissions();
+              }
+            } catch (err) {
+              console.warn('[Permissions] Geolocation request error:', err);
             }
           }
-          // 2. Request Local Notifications permissions
+
+          // 2. Request Local Notifications permissions (Android 13+)
           const LocalNotifications = window.Capacitor.Plugins.LocalNotifications;
           if (LocalNotifications) {
-            const notifStatus = await LocalNotifications.checkPermissions();
-            if (notifStatus.display !== 'granted') {
-              await LocalNotifications.requestPermissions();
+            try {
+              const notifStatus = await LocalNotifications.checkPermissions();
+              if (notifStatus.display !== 'granted') {
+                await LocalNotifications.requestPermissions();
+              }
+            } catch (err) {
+              console.warn('[Permissions] LocalNotifications request error:', err);
             }
           }
         } catch (e) {
-          console.warn('[Permissions] Permission prompt note:', e);
+          console.warn('[Permissions] General prompt note:', e);
         }
       }
     }

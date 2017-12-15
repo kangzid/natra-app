@@ -1,7 +1,7 @@
 /**
  * NATRA Mobile - Enhanced Native Background Tracking Manager
  * Leverages @capacitor-community/background-geolocation
- * Keeps GPS tracking alive with live elapsed time notification ticker
+ * Keeps GPS tracking alive seamlessly with clean, non-spamming persistent foreground service
  */
 
 import { Auth } from '../auth/auth.js';
@@ -9,32 +9,8 @@ import { Storage } from '../storage/storage.js';
 import { ApiClient } from '../api/api-client.js';
 
 let watcherId = null;
-
-function getStoredStartTime() {
-  let stored = localStorage.getItem('natra_tracking_start_time');
-  if (!stored) {
-    stored = String(Date.now());
-    localStorage.setItem('natra_tracking_start_time', stored);
-  }
-  return parseInt(stored, 10);
-}
-
-function formatElapsed() {
-  const startTime = getStoredStartTime();
-  const elapsedMs = Math.max(0, Date.now() - startTime);
-  const totalSec = Math.floor(elapsedMs / 1000);
-  const hrs = Math.floor(totalSec / 3600);
-  const mins = Math.floor((totalSec % 3600) / 60);
-  const secs = totalSec % 60;
-  
-  if (hrs > 0) {
-    return `${hrs} jam ${mins} mnt`;
-  }
-  if (mins > 0) {
-    return `${mins} menit`;
-  }
-  return `${secs} detik`;
-}
+let lastSentTimestamp = 0;
+const MIN_SEND_INTERVAL_MS = 55_000; // Throttle to strictly 1 minute per location post
 
 export const BgTrackingManager = {
   async start() {
@@ -50,17 +26,16 @@ export const BgTrackingManager = {
     }
 
     try {
-      getStoredStartTime();
-      const elapsedStr = formatElapsed();
+      lastSentTimestamp = 0; // reset throttle
 
-      // Start Background Geolocation with Android Foreground Service
+      // Start Background Geolocation with static, clean Android Foreground Service (no spam, no flickering)
       watcherId = await BackgroundGeolocation.addWatcher(
         {
-          backgroundMessage: `Pelacakan aktif • Berjalan ${elapsedStr}`,
+          backgroundMessage: 'Pelacakan GPS aktif dan berjalan di latar belakang',
           backgroundTitle: 'NATRA - GPS Karyawan Aktif',
           requestPermissions: true,
           stale: false,
-          distanceFilter: 10
+          distanceFilter: 15
         },
         async (location, error) => {
           if (error) {
@@ -77,7 +52,7 @@ export const BgTrackingManager = {
       );
 
       console.log('[BgTracking] Started successfully with watcherId:', watcherId);
-      this.saveSyncStatus('active', 'Pelacakan Background Berjalan');
+      this.saveSyncStatus('active', 'Pelacakan GPS aktif');
     } catch (e) {
       console.error('[BgTracking] Failed to start:', e);
       this.saveSyncStatus('error', 'Gagal memulai background service');
@@ -85,8 +60,6 @@ export const BgTrackingManager = {
   },
 
   async stop() {
-    localStorage.removeItem('natra_tracking_start_time');
-
     if (!window.Capacitor || !window.Capacitor.isNativePlatform()) return;
 
     const BackgroundGeolocation = window.Capacitor.Plugins.BackgroundGeolocation;
@@ -102,12 +75,27 @@ export const BgTrackingManager = {
       watcherId = null;
     }
 
+    // Cancel any orphaned local notifications if present
+    const LocalNotifications = window.Capacitor?.Plugins?.LocalNotifications;
+    if (LocalNotifications) {
+      try {
+        LocalNotifications.cancel({ notifications: [{ id: 9991 }] });
+      } catch (e) {}
+    }
+
     this.saveSyncStatus('inactive', 'Pelacakan dimatikan');
   },
 
   async _processLocation(location) {
     const employeeId = Auth.getEmployeeNumericId();
     if (!employeeId) return;
+
+    // Strict throttle check: only send maximum once every ~1 minute (60s)
+    const now = Date.now();
+    if (lastSentTimestamp > 0 && (now - lastSentTimestamp) < MIN_SEND_INTERVAL_MS) {
+      console.log('[BgTracking] Location update throttled (< 1 min)');
+      return;
+    }
 
     const coords = {
       latitude: location.latitude,
@@ -122,8 +110,8 @@ export const BgTrackingManager = {
 
     try {
       await ApiClient.post('/locations', coords);
-      const elapsedStr = formatElapsed();
-      this.saveSyncStatus('success', `Lokasi terkirim (Aktif ${elapsedStr})`);
+      lastSentTimestamp = now;
+      this.saveSyncStatus('success', 'Lokasi berhasil terkirim');
     } catch (err) {
       console.warn('[BgTracking] Offline/Failed to send, saving locally:', err.message);
       this.saveSyncStatus('warning', 'Menyimpan di memori offline');

@@ -5,6 +5,8 @@
 
 import { PayrollService } from './payroll.service.js';
 import { Auth } from '../../core/auth/auth.js';
+import { Storage } from '../../core/storage/storage.js';
+import { ApiClient } from '../../core/api/api-client.js';
 import { showAlert } from '../../utils/ui-helpers.js';
 
 class PayrollController {
@@ -295,20 +297,17 @@ class PayrollController {
 
         try {
           const baseUrl = ApiClient.getBaseUrl();
-          const token = Storage.getToken() || localStorage.getItem('token') || '';
-          const downloadUrl = `${baseUrl}/hris/payrolls/payslips/${slip.id}/download-pdf?token=${token}&autoprint=1`;
+          const token = Storage.getToken() || localStorage.getItem('natra_token') || localStorage.getItem('token') || '';
+          const downloadUrl = `${baseUrl}/hris/payrolls/payslips/${slip.id}/download-pdf?token=${token}`;
 
-          if (window.Capacitor && window.Capacitor.isNativePlatform()) {
-            // Android Native Capacitor App: Direct streaming
-            window.location.href = downloadUrl;
-          } else {
-            // Web Browser: Open in new tab for viewing & printing/saving as PDF
-            const newWindow = window.open(downloadUrl, '_blank');
-            if (!newWindow || newWindow.closed || typeof newWindow.closed === 'undefined') {
-              // Fallback if popup is blocked
-              window.location.href = downloadUrl;
-            }
-          }
+          // Create temporary anchor to trigger native browser file download directly
+          const link = document.createElement('a');
+          link.href = downloadUrl;
+          link.download = `Slip_Gaji_${slip.id}.pdf`;
+          link.target = '_blank';
+          document.body.appendChild(link);
+          link.click();
+          setTimeout(() => link.remove(), 200);
         } catch (err) {
           console.error('Download error:', err);
           showToast('Gagal mengunduh slip gaji', 'error');

@@ -9,9 +9,11 @@ const App = getPlugins().App;
 // App configuration
 const CONFIG = {
   HOME_PATH: 'dashboard.html',
-  LOGIN_PATH: 'login.html', // index.html often redirects here
+  LOGIN_PATH: 'login.html',
   SPLASH_PATH: 'index.html'
 };
+
+let lastBackPressTime = 0;
 
 const NavManager = {
   /**
@@ -31,16 +33,46 @@ const NavManager = {
 
       console.log('[NavManager] Back button pressed on:', fileName);
 
-      // 1. If on Dashboard or Root, exit app (minimized to background on Android)
-      if (fileName === CONFIG.HOME_PATH || fileName === CONFIG.SPLASH_PATH || fileName === CONFIG.LOGIN_PATH) {
-        console.log('[NavManager] Exiting app...');
-        await App.exitApp();
+      // Check if a modal or popup is currently open on the page
+      const openModal = document.querySelector('.modal:not(.hidden), #employee-detail-modal:not(.hidden), #pw-modal-overlay:not(.hidden), #privacy-modal-overlay:not(.hidden), #info-modal-overlay:not(.hidden)');
+      if (openModal) {
+        if (typeof window.closeEmployeeDetailModal === 'function') {
+          window.closeEmployeeDetailModal();
+          return;
+        }
+        openModal.classList.add('hidden');
         return;
       }
 
-      // 2. Default: Go to Dashboard
-      console.log('[NavManager] Navigating to Dashboard');
-      window.location.href = CONFIG.HOME_PATH;
+      // 1. If on Dashboard or Root: Do double-tap to exit OR minimize to prevent closing background GPS
+      if (fileName === CONFIG.HOME_PATH || fileName === CONFIG.SPLASH_PATH || fileName === CONFIG.LOGIN_PATH) {
+        const now = Date.now();
+        if (now - lastBackPressTime < 2000) {
+          // Double press within 2 seconds: minimize app instead of killing process
+          if (App.minimizeApp) {
+            await App.minimizeApp();
+          } else {
+            await App.exitApp();
+          }
+        } else {
+          lastBackPressTime = now;
+          if (window.showToast) {
+            window.showToast('Tekan sekali lagi untuk keluar aplikasi', 'info');
+          } else {
+            // Check if Toast or alert helper available
+            console.log('Tekan sekali lagi untuk keluar');
+          }
+        }
+        return;
+      }
+
+      // 2. If on subpages (e.g., /pages/payroll.html, /pages/profile.html, /pages/attendance.html, etc.)
+      // Navigate back in history smoothly or redirect to Dashboard without force-closing app
+      if (window.history.length > 1) {
+        window.history.back();
+      } else {
+        window.location.href = CONFIG.HOME_PATH;
+      }
     });
 
     // Listen for deep links (e.g. from App Shortcuts)
