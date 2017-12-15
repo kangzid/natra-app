@@ -8,43 +8,85 @@ import { GpsController } from '../gps/gps.controller.js';
 import { Storage } from '../../core/storage/storage.js';
 import { AttendanceService } from '../attendance/attendance.service.js';
 import { NotificationService } from '../notification/notification.service.js';
-import { showToast, setText, formatTime, getInitials } from '../../utils/ui-helpers.js';
+import { showToast, setText, formatTime, getInitials, initPullToRefresh } from '../../utils/ui-helpers.js';
+import { Cache } from '../../utils/cache.js';
 
 const DashboardController = {
   async init() {
     if (!Auth.requireAuth()) return;
 
     this._renderHeader();
+    
+    // SWR Pattern: Load from cache first
+    const cachedData = Cache.get('dashboard');
+    if (cachedData) {
+      this._renderDashboard(cachedData);
+      this._renderAttendanceChart(cachedData.monthly_attendance);
+      // Show content immediately
+      const contentEl = document.getElementById('dashboard-content');
+      const loadingEl = document.getElementById('dashboard-loading');
+      if (contentEl) contentEl.classList.remove('hidden');
+      if (loadingEl) loadingEl.classList.add('hidden');
+    }
+
     await this._loadDashboard();
     this._bindEvents();
     this._restoreTracking();
+    this._checkShortcuts();
   },
 
-  _renderHeader() {
+  _checkShortcuts() {
+    window.addEventListener('shortcut:gps', () => {
+      const gpsToggle = document.getElementById('gps-toggle');
+      // Only turn on if it's currently off
+      if (gpsToggle && !gpsToggle.checked) {
+        gpsToggle.click();
+      }
+    });
+    
+    const pending = localStorage.getItem('pending_shortcut');
+    if (pending === 'gps') {
+      localStorage.removeItem('pending_shortcut');
+      // Dispatch event to trigger the logic above
+      setTimeout(() => window.dispatchEvent(new CustomEvent('shortcut:gps')), 500);
+    }
+  },
+
+    _renderHeader() {
     const user = Auth.getUser();
-    const employee = Auth.getEmployee();
+    const employee = Auth.getEmployee() || user?.employee || {};
     const name = user?.name || 'Karyawan';
     const hour = new Date().getHours();
     const greeting = hour < 11 ? 'Selamat Pagi' : hour < 15 ? 'Selamat Siang' : hour < 18 ? 'Selamat Sore' : 'Selamat Malam';
 
     setText('greeting-text', greeting);
     setText('user-name', name);
-    setText('employee-id-text', employee?.employee_id || '-');
+    setText('employee-id-text', employee?.employee_id || user?.employee_id || 'EMP001');
 
-    const avatarEl = document.getElementById('user-avatar');
-    if (avatarEl) avatarEl.textContent = getInitials(name);
+    const cachedData = Cache.get('dashboard');
+    const shiftName = cachedData?.today_shift || employee?.shift || 'Shift Pagi Operasional';
+    setText('shift-text', shiftName);
+
+    const avatarImg = document.getElementById('user-avatar-img');
+    const avatarText = document.getElementById('user-avatar-text');
+    const photo = user?.photo_base64 || employee?.photo_base64 || cachedData?.employee?.photo_base64 || cachedData?.employee?.user?.photo_base64;
+
+    if (avatarImg && photo) {
+      avatarImg.src = photo;
+      avatarImg.classList.remove('hidden');
+      if (avatarText) avatarText.classList.add('hidden');
+    } else if (avatarText) {
+      avatarText.textContent = getInitials(name);
+      avatarText.classList.remove('hidden');
+      if (avatarImg) avatarImg.classList.add('hidden');
+    }
   },
 
   _attendanceChart: null,
 
-  async _loadDashboard() {
-    const loadingEl = document.getElementById('dashboard-loading');
-    const contentEl = document.getElementById('dashboard-content');
-    if (loadingEl) loadingEl.classList.remove('hidden');
-    if (contentEl) contentEl.classList.add('hidden');
-
+        async _loadDashboard(forceRefresh = false) {
     try {
-      // Fetch concurrently
+      // Fetch concurrently in the background (silent refresh)
       const [dashboardRes, monthlyRes, notifRes] = await Promise.all([
         DashboardService.getDashboard(),
         AttendanceService.getMonthly().catch(() => []),
@@ -53,7 +95,7 @@ const DashboardController = {
 
       const data = dashboardRes || {};
       
-      // Calculate monthly summary manually since API returns an array
+      // Calculate monthly summary
       const monthlyRecords = Array.isArray(monthlyRes) ? monthlyRes : (monthlyRes?.data || []);
       let present = 0, late = 0, absent = 0;
       monthlyRecords.forEach(r => {
@@ -66,24 +108,15 @@ const DashboardController = {
       // Map unread notifications
       data.unread_notifications = notifRes?.count ?? (Array.isArray(notifRes) ? notifRes.length : (Array.isArray(notifRes?.data) ? notifRes.data.length : 0));
 
+      // Save to cache (valid for 15 mins)
+      Cache.set('dashboard', data, 15);
+
+      // Smoothly update UI with fresh data
       this._renderDashboard(data);
-      
-      // Small delay to ensure DOM is ready for animation & chart
-      setTimeout(() => {
-        if (contentEl) {
-          contentEl.classList.remove('hidden');
-          contentEl.style.display = 'block'; // Force display to ensure height calc
-        }
-        if (loadingEl) loadingEl.classList.add('hidden');
-        
-        // Render Chart after content is visible for proper canvas sizing
-        this._renderAttendanceChart(data.monthly_attendance);
-      }, 50);
+      this._renderAttendanceChart(data.monthly_attendance);
 
     } catch (err) {
-      console.error('Dashboard Error:', err);
-      showToast(err.message || 'Gagal memuat dashboard', 'error');
-      if (loadingEl) loadingEl.classList.add('hidden');
+      console.warn('Dashboard background refresh note:', err.message);
     }
   },
 
@@ -132,6 +165,17 @@ const DashboardController = {
   },
 
   _renderDashboard(data) {
+    if (data.today_shift) {
+      setText('shift-text', data.today_shift);
+    }
+    const photo = data.employee?.photo_base64 || data.employee?.user?.photo_base64 || data.employee?.user?.photo_path;
+    const avatarImg = document.getElementById('user-avatar-img');
+    const avatarText = document.getElementById('user-avatar-text');
+    if (avatarImg && photo) {
+      avatarImg.src = photo;
+      avatarImg.classList.remove('hidden');
+      if (avatarText) avatarText.classList.add('hidden');
+    }
     // 1. Smart Attendance Today - Punch Style
     let att = data.today_attendance;
     if (Array.isArray(att)) att = att.length > 0 ? att[0] : null;
@@ -216,12 +260,64 @@ const DashboardController = {
     if (refreshBtn) {
       refreshBtn.addEventListener('click', () => this._loadDashboard());
     }
+
+    // Pull to Refresh
+    initPullToRefresh('main-content', () => this._loadDashboard());
   },
 
-  _restoreTracking() {
+    _restoreTracking() {
+    const isTrackingActive = Storage.isTrackingActive();
+    const toggle = document.getElementById('gps-toggle');
+    const statusText = document.getElementById('gps-status-text');
+    const dot = document.getElementById('gps-dot');
+
+    if (toggle) toggle.checked = isTrackingActive;
+    if (statusText) statusText.textContent = isTrackingActive ? 'Aktif' : 'Nonaktif';
+    if (dot) {
+      dot.classList.toggle('dot-active', isTrackingActive);
+      dot.classList.toggle('dot-inactive', !isTrackingActive);
+    }
+
     // Resume tracking if it was active before
-    if (Storage.isTrackingActive()) {
+    if (isTrackingActive) {
       GpsController.startTracking();
+    }
+    
+    // Initial sync status load
+    this._updateSyncUI(JSON.parse(localStorage.getItem('natra_bg_sync_status') || 'null'));
+
+    // Listen for real-time background updates
+    window.addEventListener('natra-sync-update', (e) => {
+      this._updateSyncUI(e.detail);
+    });
+  },
+
+  _updateSyncUI(syncData) {
+    const bar = document.getElementById('sync-status-bar');
+    const dot = document.getElementById('sync-status-dot');
+    const msg = document.getElementById('sync-status-msg');
+    const time = document.getElementById('sync-status-time');
+
+    if (!bar || !syncData) return;
+
+    bar.classList.remove('hidden');
+
+    // Color mapping
+    const colors = {
+      success: 'bg-emerald-500',
+      error: 'bg-red-500',
+      warning: 'bg-amber-500',
+      active: 'bg-blue-500',
+      inactive: 'bg-slate-300'
+    };
+
+    dot.className = `w-2 h-2 rounded-full ${colors[syncData.status] || 'bg-slate-300'} ${syncData.status === 'active' ? 'animate-pulse' : ''}`;
+    msg.textContent = syncData.message;
+    time.textContent = syncData.time;
+
+    // Auto-hide if inactive
+    if (syncData.status === 'inactive') {
+      setTimeout(() => bar.classList.add('hidden'), 3000);
     }
   },
 };

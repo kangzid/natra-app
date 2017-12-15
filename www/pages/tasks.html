@@ -8,12 +8,12 @@
   <title>NATRA - Tugas Aktif</title>
   <link rel="stylesheet" href="../src/styles/tailwind.css">
   <script src="../src/core/theme/theme-init.js"></script>
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="../src/vendor/lucide.min.js"></script>
 </head>
 
 <body class="bg-slate-50 relative">
 
-  <div class="app-wrap pb-32">
+  <div class="app-wrap pb-32 relative z-20">
 
     <!-- Top Header - Clean Style -->
     <header class="module-header bg-white/80 backdrop-blur-md border-b border-gray-100 sticky top-0 z-[100]">
@@ -140,6 +140,7 @@
   </style>
 
   <script type="module" src="../src/features/tasks/tasks.controller.js"></script>
+  <script type="module" src="../src/core/nav/nav-manager.js"></script>
   <script>lucide.createIcons();</script>
 </body>
 
